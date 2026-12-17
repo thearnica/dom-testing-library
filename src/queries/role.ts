@@ -23,7 +23,7 @@ import {
   getImplicitAriaRoles,
   prettyRoles,
   isInaccessible,
-  isSubtreeInaccessible,
+  cacheIsSubtreeInaccessible,
 } from '../role-helpers'
 import {wrapAllByQueryWithSuggestion} from '../query-helpers'
 import {checkContainerType} from '../helpers'
@@ -174,14 +174,7 @@ const queryAllByRole: AllByRole = (
     }
   }
 
-  const subtreeIsInaccessibleCache = new WeakMap<Element, Boolean>()
-  function cachedIsSubtreeInaccessible(element: Element) {
-    if (!subtreeIsInaccessibleCache.has(element)) {
-      subtreeIsInaccessibleCache.set(element, isSubtreeInaccessible(element))
-    }
-
-    return subtreeIsInaccessibleCache.get(element) as boolean
-  }
+  const cachedIsSubtreeInaccessible = cacheIsSubtreeInaccessible()
 
   return Array.from(
     container.querySelectorAll<HTMLElement>(
