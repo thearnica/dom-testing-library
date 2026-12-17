@@ -6,7 +6,9 @@ import {
 import {prettyDOM} from './pretty-dom'
 import {getConfig} from './config'
 
-const elementRoleList = buildElementRoleList(elementRoles)
+const elementRolesByName = groupByElementName(
+  buildElementRoleList(elementRoles),
+)
 
 /**
  * @param {Element} element -
@@ -27,6 +29,20 @@ function isSubtreeInaccessible(element) {
   }
 
   return false
+}
+
+/**
+ * @returns {function (element: Element): boolean} `isSubtreeInaccessible` that
+ * reads each element once. Keep it for one query only: the DOM may change after.
+ */
+function cacheIsSubtreeInaccessible() {
+  const cache = new WeakMap()
+  return element => {
+    if (!cache.has(element)) {
+      cache.set(element, isSubtreeInaccessible(element))
+    }
+    return cache.get(element)
+  }
 }
 
 /**
@@ -66,15 +82,31 @@ function isInaccessible(element, options = {}) {
 }
 
 function getImplicitAriaRoles(currentNode) {
+  // Every selector names an element, so only those of this element can match.
+  const candidates = elementRolesByName.get(currentNode.localName) ?? []
+
   // eslint bug here:
   // eslint-disable-next-line no-unused-vars
-  for (const {match, roles} of elementRoleList) {
+  for (const {match, roles} of candidates) {
     if (match(currentNode)) {
       return [...roles]
     }
   }
 
   return []
+}
+
+function groupByElementName(elementRoleList) {
+  const byName = new Map()
+  elementRoleList.forEach(elementRole => {
+    const sameName = byName.get(elementRole.name)
+    if (sameName) {
+      sameName.push(elementRole)
+    } else {
+      byName.set(elementRole.name, [elementRole])
+    }
+  })
+  return byName
 }
 
 function buildElementRoleList(elementRolesMap) {
@@ -147,6 +179,7 @@ function buildElementRoleList(elementRolesMap) {
     result = [
       ...result,
       {
+        name: element.name,
         match: match(element),
         roles: Array.from(roles),
         specificity: getSelectorSpecificity(element),
@@ -158,37 +191,33 @@ function buildElementRoleList(elementRolesMap) {
 }
 
 function getRoles(container, {hidden = false} = {}) {
-  function flattenDOM(node) {
-    return [
-      node,
-      ...Array.from(node.children).reduce(
-        (acc, child) => [...acc, ...flattenDOM(child)],
-        [],
-      ),
-    ]
+  const isSubtreeInaccessibleCached = cacheIsSubtreeInaccessible()
+  const elementsByRole = new Map()
+
+  for (const node of [container, ...container.querySelectorAll('*')]) {
+    if (
+      hidden === false &&
+      isInaccessible(node, {isSubtreeInaccessible: isSubtreeInaccessibleCached})
+    ) {
+      continue
+    }
+
+    // TODO: This violates html-aria which does not allow any role on every element
+    const roles = node.hasAttribute('role')
+      ? node.getAttribute('role').split(' ').slice(0, 1)
+      : getImplicitAriaRoles(node)
+
+    roles.forEach(role => {
+      const elements = elementsByRole.get(role)
+      if (elements) {
+        elements.push(node)
+      } else {
+        elementsByRole.set(role, [node])
+      }
+    })
   }
 
-  return flattenDOM(container)
-    .filter(element => {
-      return hidden === false ? isInaccessible(element) === false : true
-    })
-    .reduce((acc, node) => {
-      let roles = []
-      // TODO: This violates html-aria which does not allow any role on every element
-      if (node.hasAttribute('role')) {
-        roles = node.getAttribute('role').split(' ').slice(0, 1)
-      } else {
-        roles = getImplicitAriaRoles(node)
-      }
-
-      return roles.reduce(
-        (rolesAcc, role) =>
-          Array.isArray(rolesAcc[role])
-            ? {...rolesAcc, [role]: [...rolesAcc[role], node]}
-            : {...rolesAcc, [role]: [node]},
-        acc,
-      )
-    }, {})
+  return Object.fromEntries(elementsByRole)
 }
 
 function prettyRoles(dom, {hidden, includeDescription}) {
@@ -379,6 +408,7 @@ export {
   getRoles,
   logRoles,
   getImplicitAriaRoles,
+  cacheIsSubtreeInaccessible,
   isSubtreeInaccessible,
   prettyRoles,
   isInaccessible,
